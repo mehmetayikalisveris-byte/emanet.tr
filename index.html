@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Emanet Kargo Mobil Uygulama</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter Font -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --primary-color: #1c4556; /* Koyu Mavi */
+            --accent-color: #389e68; /* Yeşil */
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .primary-bg { background-color: var(--primary-color); }
+        .primary-text { color: var(--primary-color); }
+        .accent-bg { background-color: var(--accent-color); }
+        .accent-text { color: var(--accent-color); }
+        .border-primary { border-color: var(--primary-color); }
+
+        #map-container {
+            height: calc(100vh - 120px - 140px); /* Header ve TTS panel payı */
+            width: 100%;
+            min-height: 400px;
+        }
+
+        .animate-fade-in-up {
+            animation: fadeInUp 0.3s ease-out;
+        }
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .input-focus:focus {
+            box-shadow: 0 0 0 2px rgba(56, 158, 104, 0.5); /* Aksan Rengi Halkası */
+            border-color: var(--accent-color);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Uygulama Ana Konteynerı -->
+    <div id="app" class="min-h-screen bg-gray-100 flex flex-col items-center">
+        <!-- Başlık ve Navigasyon (JavaScript ile doldurulacak) -->
+        <header id="header" class="w-full primary-bg text-white shadow-xl fixed top-0 z-10">
+            <!-- Header İçeriği -->
+        </header>
+
+        <!-- Ana İçerik (JavaScript ile doldurulacak) -->
+        <main id="main-content" class="w-full max-w-xl mx-auto pt-20 pb-20">
+            <!-- İçerik -->
+        </main>
+
+        <!-- TTS Kontrol Paneli (JavaScript ile doldurulacak) -->
+        <div id="tts-panel" class="fixed bottom-0 w-full max-w-xl bg-white shadow-2xl border-t border-gray-200 p-4 z-20 mx-auto rounded-t-xl">
+            <!-- TTS İçeriği -->
+        </div>
+
+        <!-- Modal (JavaScript ile doldurulacak) -->
+        <div id="modal-container"></div>
+    </div>
+
+    <script>
+        // *** GOOGLE MAPS API ENTEGRASYONU ***
+        // Buraya kendi Google Maps API anahtarınızı ekleyin. Şu an için boş bırakılmıştır.
+        const MAIN_API_KEY = ""; 
+        let GOOGLE_MAPS_SCRIPT_URL = `https://maps.googleapis.com/maps/api/js?key=${MAIN_API_KEY}&callback=initMap`;
+
+        // Marka Renkleri ve Sabitler
+        const PRIMARY_COLOR_HEX = '#1c4556';
+        const ACCENT_COLOR_HEX = '#389e68';
+        
+        // Simüle Edilmiş Kargolar (Simülasyon için kargolara coğrafi koordinatlar eklendi)
+        const INITIAL_CARGOS = [
+            { id: 1, type: 'Mobilya', size: 'Büyük', weight: 150, origin: 'İstanbul', destination: 'Ankara', status: 'Taşınıyor', price: 850, 
+              originCoords: { lat: 41.0082, lng: 28.9784 }, destCoords: { lat: 39.9334, lng: 32.8597 }, 
+              currentCoords: { lat: 40.50, lng: 30.50 } }, // Güncel konum: İzmit civarı
+            { id: 2, type: 'Palet (4 Adet)', size: 'Orta', weight: 400, origin: 'İzmir', destination: 'Bursa', status: 'Beklemede', price: 1200,
+              originCoords: { lat: 38.4192, lng: 27.1287 }, destCoords: { lat: 40.1885, lng: 29.0609 },
+              currentCoords: { lat: 38.4192, lng: 27.1287 } }, // Beklemede
+            { id: 3, type: 'Beyaz Eşya', size: 'Küçük', weight: 80, origin: 'Adana', destination: 'Mersin', status: 'Teklif Alındı', price: 500,
+              originCoords: { lat: 36.9914, lng: 35.3308 }, destCoords: { lat: 36.8121, lng: 34.6644 },
+              currentCoords: { lat: 36.9914, lng: 35.3308 } }, // Beklemede
+        ];
+        
+        const mockVoices = [
+          'Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe',
+          'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia',
+        ];
+
+        // Global State (Durum Yönetimi)
+        let cargos = INITIAL_CARGOS;
+        let view = 'home'; // 'home', 'create', 'map'
+        let newCargo = { type: '', size: 'Orta', weight: 0, origin: '', destination: '' };
+        let selectedCargo = null;
+        let isModalOpen = false;
+        let isSpeaking = false;
+        let ttsMessage = "Emanet uygulamasına hoş geldiniz. Güvenli paylaşımlı kargo hizmetiniz için hazırım. Yeni gönderi oluşturmak için yuvarlak butona tıklayınız.";
+        let selectedVoice = mockVoices[0];
+        let ttsLoading = false;
+        
+        let mapInstance = null; // Google Map nesnesi
+        let userLocation = null; // Kullanıcının GPS konumu
+        let isMapRendered = false; // Haritanın başarıyla oluşturulup oluşturulmadığını kontrol eder
+
+        // Harita API yüklenmesini bekle
+        window.initMap = function() {
+            // Harita yüklendiğinde renderMap'i çağırırız
+            if (view === 'map') {
+                renderLiveMap();
+            }
+        };
+
+        // Harita Scriptini Dinamik Olarak Yükleme
+        const loadGoogleMapsScript = () => {
+             // API Key kontrolü
+            if (!MAIN_API_KEY) {
+                ttsMessage = "Harita API anahtarı girilmediği için harita simülasyonu merkezlenecektir. Lütfen bir API anahtarı girin.";
+            }
+
+            if (document.querySelector(`script[src^="${GOOGLE_MAPS_SCRIPT_URL.split('&')[0]}"]`)) {
+                return; // Zaten yüklüyse tekrar yükleme
+            }
+            const script = document.createElement('script');
+            script.src = GOOGLE_MAPS_SCRIPT_URL;
+            script.async = true;
+            script.defer = true;
+            document.head.appendChild(script);
+        };
+        
+        // Cihazın GPS Konumunu Alma
+        const getUserLocation = () => {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) {
+                    reject({ code: 0, message: 'Tarayıcınız konum servislerini desteklemiyor.' });
+                    return;
+                }
+                
+                // Konum bilgisini al
+                navigator.geolocation.getCurrentPosition(
+                    (position) => {
+                        const coords = {
+                            lat: position.coords.latitude,
+                            lng: position.coords.longitude
+                        };
+                        userLocation = coords;
+                        resolve(coords);
+                    },
+                    (error) => {
+                        // Hata nesnesini daha detaylı loglama
+                        console.error("Konum hatası:", error); 
+
+                        let errorMessage = 'Konum bilgisi alınamadı. İzin vermeniz gerekiyor.';
+                        if (error.code === error.PERMISSION_DENIED) {
+                            errorMessage = 'Konum izni reddedildi. Haritayı merkezleyemiyoruz.';
+                        } else if (error.code === error.POSITION_UNAVAILABLE) {
+                            errorMessage = 'Konum bilgisi mevcut değil.';
+                        } else if (error.code === error.TIMEOUT) {
+                            errorMessage = 'Konum zaman aşımına uğradı.';
+                        }
+                        
+                        reject({ code: error.code, message: errorMessage });
+                    },
+                    { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
+                );
+            });
+        };
+
+        // Haritayı render etme ve işaretleyicileri koyma
+        const renderLiveMap = async () => {
+            const mapElement = document.getElementById('map-container');
+            
+            // 1. Google Maps API Hazır mı Kontrolü (Hata döngüsünü kontrol eden ana nokta)
+            if (!mapElement || typeof google === 'undefined' || typeof google.maps === 'undefined') {
+                 // Harita henüz yüklenmediyse tekrar render'ı çağırır
+                if (view === 'map' && !isMapRendered) {
+                    setTimeout(renderLiveMap, 500); 
+                }
+                return;
+            }
+
+            let initialCenter = { lat: 39.9334, lng: 32.8597 }; // Türkiye (Ankara) merkezi
+            
+            // 2. GPS Konumunu Alma
+            try {
+                // Kullanıcının gerçek konumunu almaya çalış
+                const loc = await getUserLocation();
+                initialCenter = loc;
+                ttsMessage = "Mevcut konumunuz haritaya merkezlendi. Yakındaki kargoları görebilirsiniz.";
+            } catch (error) {
+                // Konum hatası durumunda, haritayı merkezlemeden devam et
+                ttsMessage = `Konum alınamadı. Harita Türkiye merkezine odaklandı. Hata: ${error.message || error.message || error}`;
+                console.warn(ttsMessage);
+            }
+            
+            // 3. Haritayı Oluşturma
+            mapInstance = new google.maps.Map(mapElement, {
+                center: initialCenter,
+                zoom: 7, // Türkiye geneli için uygun zoom seviyesi
+                mapId: "DEMO_MAP_ID" // Stil için varsayılan bir ID kullanılır
+            });
+            
+            // Harita oluşturulduktan sonra loop'u kesmek için flag'i kaldırıyoruz
+            isMapRendered = true; 
+            
+            render(); // TTS ve Navigasyon durumunu güncelle
+
+            // 4. Kullanıcı Konumunu İşaretleme
+            if (userLocation) {
+                new google.maps.Marker({
+                    position: userLocation,
+                    map: mapInstance,
+                    title: "Siz Buradasınız (Taşıyıcı)",
+                    icon: {
+                        path: google.maps.SymbolPath.CIRCLE,
+                        fillColor: '#1e88e5', // Mavi
+                        fillOpacity: 1,
+                        strokeWeight: 0,
+                        scale: 10,
+                    }
+                });
+            }
+
+            // 5. Kargo/Taşıyıcı Noktalarını İşaretleme
+            cargos.forEach(cargo => {
+                let markerPosition = cargo.status === 'Taşınıyor' ? cargo.currentCoords : cargo.originCoords;
+                let isMoving = cargo.status === 'Taşınıyor';
+                let markerIcon = {
+                    path: google.maps.SymbolPath.CIRCLE,
+                    fillColor: isMoving ? ACCENT_COLOR_HEX : '#f44336', // Yeşil (Taşınıyor) veya Kırmızı (Beklemede/Teklifli)
+                    fillOpacity: 0.9,
+                    strokeColor: '#000',
+                    strokeWeight: 1,
+                    scale: 7,
+                };
+                
+                const marker = new google.maps.Marker({
+                    position: markerPosition,
+                    map: mapInstance,
+                    title: `${cargo.type} - ${cargo.status}`,
+                    icon: markerIcon
+                });
+
+                // Bilgi penceresi ekleme
+                const infoWindow = new google.maps.InfoWindow({
+                    content: `
+                        <div style="color: ${PRIMARY_COLOR_HEX}; font-family: Inter, sans-serif;">
+                            <h3 style="font-weight: bold; font-size: 14px;">${cargo.type}</h3>
+                            <p style="font-size: 12px;">Durum: <strong>${cargo.status}</strong></p>
+                            <p style="font-size: 12px;">Kalkış: ${cargo.origin}</p>
+                            <p style="font-size: 12px;">Varış: ${cargo.destination}</p>
+                            ${isMoving ? `<p style="font-size: 12px; color: ${ACCENT_COLOR_HEX}; font-weight: bold;">Anlık Takip Noktası</p>` : ''}
+                        </div>
+                    `
+                });
+
+                marker.addListener('click', () => {
+                    infoWindow.open(mapInstance, marker);
+                });
+            });
+        };
+        
+        // TTS ve Diğer Yardımcı Fonksiyonlar (Önceki versiyondan alınmıştır)
+        
+        const base64ToArrayBuffer = (base64) => {
+            const binaryString = window.atob(base64);
+            const len = binaryString.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) {
+              bytes[i] = binaryString.charCodeAt(i);
+            }
+            return bytes.buffer;
+        };
+
+        const writeString = (view, offset, string) => {
+            for (let i = 0; i < string.length; i++) {
+              view.setUint8(offset + i, string.charCodeAt(i));
+            }
+        };
+
+        const pcmToWav = (pcmData, sampleRate) => {
+            const buffer = new ArrayBuffer(44 + pcmData.length * 2);
+            const view = new DataView(buffer);
+
+            // RIFF header
+            writeString(view, 0, 'RIFF');
+            view.setUint32(4, 36 + pcmData.length * 2, true);
+            writeString(view, 8, 'WAVE');
+            
+            // fmt sub-chunk
+            writeString(view, 12, 'fmt ');
+            view.setUint32(16, 16, true); // Sub-chunk size
+            view.setUint16(20, 1, true); // Audio format (1 for PCM)
+            view.setUint16(22, 1, true); // Number of channels
+            view.setUint32(24, sampleRate, true); // Sample rate
+            view.setUint32(28, sampleRate * 2, true); // Byte rate
+            view.setUint16(32, 2, true); // Block align
+            view.setUint16(34, 16, true); // Bits per sample
+            
+            // data sub-chunk
+            writeString(view, 36, 'data');
+            view.setUint32(40, pcmData.length * 2, true); // Data size
+
+            // Write PCM data
+            let offset = 44;
+            for (let i = 0; i < pcmData.length; i++) {
+                view.setInt16(offset, pcmData[i], true);
+                offset += 2;
+            }
+
+            return new Blob([view], { type: 'audio/wav' });
+        };
+        
+        const handleTts = async (text, voiceName) => {
+            if (isSpeaking) {
+                console.log('Zaten bir konuşma devam ediyor.');
+                return;
+            }
+            ttsLoading = true;
+            ttsMessage = '';
+            isSpeaking = true;
+            render();
+
+            const payload = {
+              contents: [{ parts: [{ text: text }] }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceName } } }
+              },
+              model: "gemini-2.5-flash-preview-tts"
+            };
+
+            const apiKey = "";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
+
+            try {
+              let response = await fetch(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+              });
+              
+              if (!response.ok) { 
+                // Basit Exponential Backoff simülasyonu
+                if (response.status === 429) {
+                  console.warn("Hız limiti aşıldı, 2 saniye sonra tekrar denenecek...");
+                  await new Promise(resolve => setTimeout(resolve, 2000));
+                  response = await fetch(apiUrl, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(payload)
+                  });
+                }
+                if (!response.ok) throw new Error(`API hatası: ${response.statusText}`); 
+              }
+              
+              const result = await response.json();
+              const part = result?.candidates?.[0]?.content?.parts?.[0];
+              const audioData = part?.inlineData?.data;
+              const mimeType = part?.inlineData?.mimeType;
+
+              if (audioData && mimeType && mimeType.startsWith("audio/")) {
+                const sampleRateMatch = mimeType.match(/rate=(\d+)/);
+                const sampleRate = sampleRateMatch ? parseInt(sampleRateMatch[1], 10) : 16000;
+                
+                const pcmData = base64ToArrayBuffer(audioData);
+                const pcm16 = new Int16Array(pcmData);
+                const wavBlob = pcmToWav(pcm16, sampleRate);
+                const audioUrl = URL.createObjectURL(wavBlob);
+
+                const audio = new Audio(audioUrl);
+                
+                audio.onended = () => {
+                  isSpeaking = false;
+                  ttsLoading = false;
+                  URL.revokeObjectURL(audioUrl);
+                  render();
+                };
+
+                audio.onerror = (e) => {
+                  ttsMessage = 'Ses çalınırken bir hata oluştu.';
+                  isSpeaking = false;
+                  ttsLoading = false;
+                  console.error("Audio error:", e);
+                  render();
+                };
+                
+                audio.play().catch(e => {
+                  ttsMessage = 'Oynatma engellendi. Kullanıcı etkileşimi gerekiyor.';
+                  isSpeaking = false;
+                  ttsLoading = false;
+                  console.error("Audio play failed:", e);
+                  render();
+                });
+                
+              } else {
+                ttsMessage = 'Ses verisi alınamadı.';
+                isSpeaking = false;
+                ttsLoading = false;
+                console.error("Invalid audio response structure:", result);
+                render();
+              }
+
+            } catch (error) {
+              console.error('TTS hatası:', error);
+              ttsMessage = `TTS isteği başarısız oldu: ${error.message}`;
+              isSpeaking = false;
+              ttsLoading = false;
+              render();
+            }
+        };
+
+        // Event Handler: Yeni gönderi ekleme
+        const handleCreateCargo = (e) => {
+            e.preventDefault();
+            const form = e.target;
+            
+            const type = form.elements['type'].value;
+            const size = form.elements['size'].value;
+            const weight = parseInt(form.elements['weight'].value) || 0;
+            const origin = form.elements['origin'].value;
+            const destination = form.elements['destination'].value;
+
+            if (weight <= 0 || !type || !origin || !destination) {
+              ttsMessage = 'Lütfen tüm alanları doldurun ve geçerli bir ağırlık girin.';
+              render();
+              return;
+            }
+            
+            const newId = cargos.length + 1;
+            const simulatedPrice = 3 * weight + (newId % 5) * 100 + 350;
+
+            // Yeni kargoya rastgele koordinatlar ekleyelim
+            const newCargoCoords = {
+                lat: 38 + Math.random() * 5, 
+                lng: 30 + Math.random() * 10
+            };
+            const newDestCoords = {
+                lat: 38 + Math.random() * 5,
+                lng: 30 + Math.random() * 10
+            };
+
+            const cargoToAdd = {
+              id: newId, type, size, weight, origin, destination,
+              status: 'Beklemede',
+              price: simulatedPrice,
+              originCoords: newCargoCoords,
+              destCoords: newDestCoords,
+              currentCoords: newCargoCoords
+            };
+            
+            cargos = [cargoToAdd, ...cargos];
+            
+            ttsMessage = 'Yeni kargo talebiniz başarıyla oluşturuldu!';
+            newCargo = { type: '', size: 'Orta', weight: 0, origin: '', destination: '' };
+            view = 'home';
+            render();
+        };
+
+        // Event Handler: Detayları Gör
+        const handleViewDetails = (id) => {
+            selectedCargo = cargos.find(c => c.id === id);
+            isModalOpen = true;
+            render();
+        };
+
+        // Event Handler: Teklif Simülasyonu
+        const handleSimulateOffer = () => {
+            if (!selectedCargo) return;
+            
+            ttsMessage = `Taşıyıcı olarak ${selectedCargo.id} numaralı gönderi için teklif verdiniz.`;
+            isModalOpen = false;
+            
+            // Durumunu "Teklif Alındı" olarak güncelle
+            cargos = cargos.map(c => 
+                c.id === selectedCargo.id ? { ...c, status: 'Teklif Alındı' } : c
+            );
+            render();
+        };
+
+        // Event Handler: Görünüm Değiştirme
+        const setAppView = (newView) => {
+            view = newView;
+            if (newView !== 'map') {
+                isMapRendered = false; // Haritadan çıkarken sıfırla
+                mapInstance = null;
+                userLocation = null;
+            } else {
+                loadGoogleMapsScript();
+            }
+            render();
+        };
+        
+        const closeModal = () => {
+            isModalOpen = false;
+            render();
+        };
+
+        // Helper: Başlık Metni
+        const getHeaderTitle = () => {
+            switch(view) {
+              case 'home': return 'Kargo Merkezi';
+              case 'create': return 'Yeni Gönderi Oluştur';
+              case 'map': return 'Canlı Harita ve Takip';
+              default: return 'Emanet Projesi';
+            }
+        };
+
+        // Component Renderer: Cargo Listesi
+        const renderCargoList = () => {
+            const container = document.createElement('div');
+            container.className = "space-y-4 p-4 md:p-6";
+
+            if (cargos.length === 0) {
+                container.innerHTML = `
+                    <div class="text-center py-10 bg-gray-50 rounded-xl">
+                        <svg class="w-12 h-12 text-gray-500 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>
+                        <p class="text-gray-600">Henüz listelenen bir gönderi yok. İlk gönderiyi siz oluşturun!</p>
+                    </div>
+                `;
+            } else {
+                cargos.forEach(cargo => {
+                    const statusClass = cargo.status === 'Beklemede' ? 'bg-red-100 text-red-700' :
+                                        cargo.status === 'Teklif Alındı' ? 'bg-yellow-100 text-yellow-700' :
+                                        'bg-green-100 text-green-700';
+
+                    const cargoItem = document.createElement('div');
+                    cargoItem.className = `bg-white shadow-lg rounded-xl p-4 transition duration-300 hover:shadow-xl cursor-pointer border-l-4 border-l-[${PRIMARY_COLOR_HEX}]`;
+                    cargoItem.innerHTML = `
+                        <div class="flex justify-between items-center mb-2">
+                            <h3 class="font-bold text-lg primary-text flex items-center">
+                                <!-- Package Icon -->
+                                <svg class="w-5 h-5 mr-2 accent-text" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>
+                                ${cargo.type}
+                            </h3>
+                            <span class="px-3 py-1 text-sm font-semibold rounded-full ${statusClass}">
+                                ${cargo.status}
+                            </span>
+                        </div>
+                        <div class="text-sm text-gray-600 space-y-1">
+                            <p class="flex items-center">
+                                <!-- MapPin Icon (Kalkış-Varış) -->
+                                <svg class="w-4 h-4 mr-2 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.828 0l-4.243-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                                <span class="font-semibold">${cargo.origin}</span> <span class="mx-2 text-gray-400">→</span> <span class="font-semibold">${cargo.destination}</span>
+                            </p>
+                            <p class="flex items-center">
+                                <!-- Truck Icon (Ağırlık/Boyut) -->
+                                <svg class="w-4 h-4 mr-2 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                                ${cargo.weight} kg - ${cargo.size}
+                            </p>
+                            <p class="flex items-center accent-text font-bold mt-2">
+                                <!-- DollarSign Icon (Fiyat) -->
+                                <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8V4m0 16v-4m-6 3h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                                ${cargo.price} TL (Tahmini)
+                            </p>
+                        </div>
+                    `;
+                    cargoItem.addEventListener('click', () => handleViewDetails(cargo.id));
+                    container.appendChild(cargoItem);
+                });
+            }
+
+            return container;
+        };
+
+        // Component Renderer: Yeni Gönderi Formu
+        const renderCreateForm = () => {
+            const form = document.createElement('form');
+            form.className = "p-4 md:p-6 space-y-5 bg-white shadow-inner rounded-xl";
+            form.addEventListener('submit', handleCreateCargo);
+
+            form.innerHTML = `
+                <div>
+                    <label for="type" class="block text-sm font-medium text-gray-700 mb-1 flex items-center">
+                        <!-- Package Icon -->
+                        <svg class="w-4 h-4 mr-2 accent-text" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>
+                        Kargo Tipi/Açıklaması
+                    </label>
+                    <input id="type" name="type" type="text" value="${newCargo.type}"
+                        placeholder="Örn: Koltuk takımı, 4 palet, motor parçası"
+                        class="w-full p-3 border border-gray-300 rounded-lg input-focus transition" required
+                        oninput="newCargo.type = this.value; renderHeader()"
+                    />
+                </div>
+
+                <div class='flex space-x-4'>
+                    <div class='flex-1'>
+                        <label for="weight" class="block text-sm font-medium text-gray-700 mb-1 flex items-center">
+                            <!-- DollarSign Icon (Rotated) -->
+                            <svg class="w-4 h-4 mr-2 accent-text rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8V4m0 16v-4m-6 3h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                            Ağırlık (kg)
+                        </label>
+                        <input id="weight" name="weight" type="number" value="${newCargo.weight || ''}"
+                            placeholder="Ağırlık" min="1" required
+                            class="w-full p-3 border border-gray-300 rounded-lg input-focus transition"
+                            oninput="newCargo.weight = parseInt(this.value) || 0; renderHeader()"
+                        />
+                    </div>
+
+                    <div class='flex-1'>
+                        <label for="size" class="block text-sm font-medium text-gray-700 mb-1 flex items-center">
+                            <!-- Truck Icon -->
+                            <svg class="w-4 h-4 mr-2 accent-text" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>
+                            Boyut Tahmini
+                        </label>
+                        <select id="size" name="size" class="w-full p-3 border border-gray-300 rounded-lg input-focus bg-white transition" required
+                            onchange="newCargo.size = this.value; renderHeader()"
+                        >
+                            <option value="Küçük" ${newCargo.size === 'Küçük' ? 'selected' : ''}>Küçük (Koli/Kutu)</option>
+                            <option value="Orta" ${newCargo.size === 'Orta' ? 'selected' : ''}>Orta (Palet/Beyaz Eşya)</option>
+                            <option value="Büyük" ${newCargo.size === 'Büyük' ? 'selected' : ''}>Büyük (Mobilya/Makine)</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class='flex space-x-4'>
+                    <div class='flex-1'>
+                        <label for="origin" class="block text-sm font-medium text-gray-700 mb-1 flex items-center">
+                            <!-- MapPin Icon -->
+                            <svg class="w-4 h-4 mr-2 accent-text" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.828 0l-4.243-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                            Kalkış Şehri
+                        </label>
+                        <input id="origin" name="origin" type="text" value="${newCargo.origin}"
+                            placeholder="Örn: İstanbul" required
+                            class="w-full p-3 border border-gray-300 rounded-lg input-focus transition"
+                            oninput="newCargo.origin = this.value; renderHeader()"
+                        />
+                    </div>
+                    <div class='flex-1'>
+                        <label for="destination" class="block text-sm font-medium text-gray-700 mb-1 flex items-center">
+                            <!-- MapPin Icon -->
+                            <svg class="w-4 h-4 mr-2 accent-text" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.828 0l-4.243-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                            Varış Şehri
+                        </label>
+                        <input id="destination" name="destination" type="text" value="${newCargo.destination}"
+                            placeholder="Örn: İzmir" required
+                            class="w-full p-3 border border-gray-300 rounded-lg input-focus transition"
+                            oninput="newCargo.destination = this.value; renderHeader()"
+                        />
+                    </div>
+                </div>
+                
+                <button type="submit"
+                    class="w-full flex justify-center items-center py-3 px-4 border border-transparent shadow-lg text-lg font-medium rounded-xl text-white bg-[${PRIMARY_COLOR_HEX}] hover:bg-[#153440] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[${PRIMARY_COLOR_HEX}] transition duration-150 transform hover:scale-[1.01]"
+                >
+                    <!-- Send Icon -->
+                    <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+                    Gönderi Talebi Oluştur
+                </button>
+                
+                <p class='text-xs text-gray-500 text-center'>Emanet'le paylaşımlı nakliyat sayesinde %30'a varan maliyet avantajı yakalayın!</p>
+            `;
+            return form;
+        };
+        
+        // Component Renderer: Modal
+        const renderDetailModal = () => {
+            const container = document.getElementById('modal-container');
+            container.innerHTML = '';
+            
+            if (!isModalOpen || !selectedCargo) return;
+            
+            const cargo = selectedCargo;
+            const statusClass = cargo.status === 'Beklemede' ? 'text-red-600' :
+                                cargo.status === 'Teklif Alındı' ? 'text-yellow-600' :
+                                'text-green-600';
+            
+            const offerHtml = cargo.status === 'Beklemede' ? `
+                <button id="simulate-offer-btn"
+                    class="w-full flex justify-center items-center py-3 px-4 border border-transparent shadow-lg text-md font-medium rounded-xl text-white accent-bg hover:bg-[#2b8453] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[${ACCENT_COLOR_HEX}] transition duration-150 transform hover:scale-[1.01]"
+                >
+                    <!-- Users Icon (Taşıyıcı Olarak Teklif Ver) -->
+                    <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-5a2 2 0 00-2-2h-5m-11 0H4a2 2 0 00-2 2v5h5M12 18V6"></path></svg>
+                    Taşıyıcı Olarak Teklif Ver (Simülasyon)
+                </button>
+            ` : `
+                <div class="text-center p-3 bg-[#389e68]-50 accent-text rounded-lg font-medium flex items-center justify-center border border-[#389e68] border-opacity-30">
+                    <!-- CheckCircle Icon -->
+                    <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                    Bu gönderi için teklifler mevcut!
+                </div>
+            `;
+            
+            const modalContent = document.createElement('div');
+            modalContent.className = "fixed inset-0 bg-gray-900 bg-opacity-75 z-50 flex items-center justify-center p-4";
+            modalContent.innerHTML = `
+                <div class="bg-white rounded-xl shadow-2xl w-full max-w-md p-6 animate-fade-in-up">
+                    <div class="flex justify-between items-start border-b pb-3 mb-4">
+                        <h2 class="text-2xl font-bold primary-text flex items-center">
+                            <!-- Package Icon -->
+                            <svg class="w-6 h-6 mr-2 accent-text" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>
+                            Gönderi #${cargo.id} Detayları
+                        </h2>
+                        <button id="close-modal-btn" class="text-gray-400 hover:text-gray-600 transition">
+                            <!-- X Icon -->
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                        </button>
+                    </div>
+
+                    <div class="space-y-3 text-gray-700">
+                        <p class="flex items-center text-lg"><strong class="w-24">Tip:</strong> ${cargo.type}</p>
+                        <p class="flex items-center">
+                            <!-- MapPin Icon (Kalkış) -->
+                            <svg class="w-5 h-5 mr-2 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.828 0l-4.243-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg> <strong class="w-24">Kalkış:</strong> ${cargo.origin}</p>
+                        <p class="flex items-center">
+                            <!-- MapPin Icon (Varış) -->
+                            <svg class="w-5 h-5 mr-2 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.828 0l-4.243-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg> <strong class="w-24">Varış:</strong> ${cargo.destination}</p>
+                        <p class="flex items-center">
+                            <!-- Truck Icon -->
+                            <svg class="w-5 h-5 mr-2 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg> <strong class="w-24">Boyut/Ağırlık:</strong> ${cargo.size} (${cargo.weight} kg)</p>
+                        <p class="flex items-center">
+                            <!-- Clock Icon -->
+                            <svg class="w-5 h-5 mr-2 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg> <strong class="w-24">Durum:</strong> 
+                          <span class="font-semibold ml-1 ${statusClass}">${cargo.status}</span>
+                        </p>
+                        <p class="flex items-center text-2xl font-extrabold accent-text pt-2">
+                            <!-- DollarSign Icon -->
+                            <svg class="w-6 h-6 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8V4m0 16v-4m-6 3h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg> ${cargo.price} TL</p>
+                    </div>
+
+                    <div class="mt-6 border-t pt-4">
+                        ${offerHtml}
+                    </div>
+                </div>
+            `;
+            
+            container.appendChild(modalContent);
+            document.getElementById('close-modal-btn').addEventListener('click', closeModal);
+            
+            const offerBtn = document.getElementById('simulate-offer-btn');
+            if (offerBtn) {
+                offerBtn.addEventListener('click', handleSimulateOffer);
+            }
+        };
+
+        // Component Renderer: Harita Görünümü
+        const renderMapView = () => {
+            const container = document.createElement('div');
+            container.className = "w-full h-full flex flex-col items-center justify-center bg-white";
+            container.innerHTML = `
+                <div id="map-container" class="w-full h-full rounded-b-xl shadow-lg">
+                    <!-- Google Harita buraya yüklenecek -->
+                </div>
+                <div id="map-info" class="p-3 text-center text-sm text-gray-600 w-full">
+                    Kargoların ve yakındaki taşıyıcıların simüle edilmiş anlık konumları.
+                </div>
+            `;
+            // Sadece harita henüz oluşturulmadıysa (isMapRendered: false) haritayı yüklemeyi başlat
+            if (!isMapRendered) {
+                setTimeout(renderLiveMap, 100); 
+            }
+            return container;
+        };
+
+
+        // Component Renderer: Header
+        const renderHeader = () => {
+            const header = document.getElementById('header');
+            const title = getHeaderTitle();
+            
+            const backButton = view !== 'home' ? `
+                <button id="back-btn" class="mr-3 p-1 rounded-full hover:bg-[#153440] transition">
+                    &larr;
+                </button>
+            ` : '';
+            
+            // Navigasyon butonu: Anasayfadaysa Harita/Oluştur arasında geçişi gösterir.
+            let toggleButtonHtml = '';
+            if (view === 'home') {
+                toggleButtonHtml = `
+                    <div class="flex space-x-2">
+                        <button id="nav-create-btn"
+                            class="p-2 accent-bg rounded-full shadow-lg hover:bg-[#2b8453] transition transform hover:scale-105"
+                            title="Yeni Gönderi Oluştur"
+                        >
+                            <!-- Plus Circle Icon -->
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        </button>
+                        <button id="nav-map-btn"
+                            class="p-2 accent-bg rounded-full shadow-lg hover:bg-[#2b8453] transition transform hover:scale-105"
+                            title="Canlı Harita"
+                        >
+                            <!-- Map Pin Icon -->
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.828 0l-4.243-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                        </button>
+                    </div>
+                `;
+            } else {
+                 toggleButtonHtml = `
+                    <button id="nav-close-btn"
+                        class="p-2 accent-bg rounded-full shadow-lg hover:bg-[#2b8453] transition transform hover:scale-105"
+                        title="Kapat/İptal Et"
+                    >
+                        <!-- X Icon -->
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                `;
+            }
+
+
+            header.innerHTML = `
+                <div class="max-w-xl mx-auto p-4 flex justify-between items-center">
+                    <h1 class="text-xl font-extrabold flex items-center">
+                        ${backButton}
+                        <!-- Logo Simülasyonu: Kilitli Araç -->
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="mr-2">
+                            <rect x="2" y="10" width="18" height="6" rx="2" fill="${ACCENT_COLOR_HEX}" stroke="white" stroke-width="1.5"/>
+                            <circle cx="6" cy="18" r="2" fill="#F6AD55"/>
+                            <circle cx="16" cy="18" r="2" fill="#F6AD55"/>
+                            <path d="M4 10L4 12" stroke="white" stroke-width="1.5" stroke-linecap="round"/>
+                            <!-- Kilit -->
+                            <path d="M12 10V8C12 6.89543 11.1046 6 10 6C8.89543 6 8 6.89543 8 8V10" stroke="white" stroke-width="1.5" stroke-linecap="round"/>
+                            <path d="M10 12.5C10.5523 12.5 11 12.0523 11 11.5C11 10.9477 10.5523 10.5 10 10.5C9.44772 10.5 9 10.9477 9 11.5C9 12.0523 9.44772 12.5 10 12.5Z" fill="white"/>
+                        </svg>
+                        Emanet ${title}
+                    </h1>
+                    <div id="nav-buttons-container">
+                        ${toggleButtonHtml}
+                    </div>
+                </div>
+            `;
+            
+            if (view !== 'home') {
+                document.getElementById('back-btn').addEventListener('click', () => setAppView('home'));
+                document.getElementById('nav-close-btn').addEventListener('click', () => setAppView('home'));
+            } else {
+                document.getElementById('nav-create-btn').addEventListener('click', () => setAppView('create'));
+                document.getElementById('nav-map-btn').addEventListener('click', () => setAppView('map'));
+            }
+        };
+
+        // Component Renderer: TTS Panel (Değişiklik yok)
+        const renderTtsPanel = () => {
+            const panel = document.getElementById('tts-panel');
+            
+            const buttonContent = ttsLoading ? `
+                <!-- Loader Icon -->
+                <svg class="w-5 h-5 animate-spin mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m.356 12h14.128M20 10V5m-1 9l-4 4m0 0l-4-4"></path></svg>
+                Yükleniyor...
+            ` : isSpeaking ? `
+                <!-- Speaker Icon -->
+                <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19V6l12 6-12 6z"></path></svg>
+                Dinleniyor...
+            ` : `
+                <!-- Users Icon -->
+                <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-5a2 2 0 00-2-2h-5m-11 0H4a2 2 0 00-2 2v5h5M12 18V6"></path></svg>
+                Danışman Konuşsun
+            `;
+
+            panel.innerHTML = `
+                <h3 class="font-bold primary-text mb-2 flex items-center">
+                    <!-- Users Icon -->
+                    <svg class="w-4 h-4 mr-2 accent-text" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14h12M18 14h-4M18 18H6a2 2 0 00-2 2v2h16v-2a2 2 0 00-2-2z"></path></svg>
+                    Emanet Proje Danışmanı (TTS)
+                </h3>
+                
+                <div class="flex space-x-2 mb-3">
+                    <select id="voice-select" class="flex-1 p-2 border border-gray-300 rounded-lg text-sm bg-gray-50"></select>
+                </div>
+
+                <div class="flex space-x-3">
+                    <button id="tts-button"
+                        class="flex-1 flex justify-center items-center py-2 px-4 rounded-xl text-white font-medium transition 
+                        ${(isSpeaking || ttsLoading) ? 'bg-gray-400 cursor-not-allowed' : `accent-bg hover:bg-[#2b8453] transform hover:scale-[1.01]`}"
+                        ${(isSpeaking || ttsLoading) ? 'disabled' : ''}
+                    >
+                        ${buttonContent}
+                    </button>
+                </div>
+
+                ${ttsMessage ? `<div class="mt-3 p-2 text-sm bg-blue-50 primary-text rounded-lg border border-blue-200">${ttsMessage}</div>` : ''}
+            `;
+            
+            const selectElement = document.getElementById('voice-select');
+            mockVoices.forEach(voice => {
+                const option = document.createElement('option');
+                option.value = voice;
+                option.textContent = `${voice} Sesi`;
+                if (voice === selectedVoice) option.selected = true;
+                selectElement.appendChild(option);
+            });
+            
+            selectElement.onchange = (e) => {
+                selectedVoice = e.target.value;
+                render();
+            };
+
+            document.getElementById('tts-button').onclick = () => {
+                const message = "Emanet uygulamasına hoş geldiniz. Güvenli paylaşımlı kargo hizmetiniz için hazırım. Yeni gönderi oluşturmak için yuvarlak butona tıklayınız.";
+                handleTts(message, selectedVoice);
+            };
+        };
+
+
+        // Ana Render Fonksiyonu
+        const render = () => {
+            renderHeader();
+            renderTtsPanel();
+            renderDetailModal();
+
+            const mainContent = document.getElementById('main-content');
+            mainContent.innerHTML = '';
+            
+            if (view === 'home') {
+                mainContent.appendChild(renderCargoList());
+            } else if (view === 'create') {
+                mainContent.appendChild(renderCreateForm());
+            } else if (view === 'map') {
+                mainContent.appendChild(renderMapView());
+            }
+        };
+
+        // Uygulama Başlangıcı
+        window.onload = render;
+
+        // Harita API yüklenmesini kontrol et
+        if (MAIN_API_KEY) {
+            loadGoogleMapsScript();
+        } else {
+            console.warn("Google Maps API anahtarı boş bırakıldığı için harita özelliğinde API key uyarısı alabilirsiniz.");
+        }
+
+    </script>
+
+    <!-- Google Maps API'yi yüklüyoruz. Callback olarak global 'initMap' fonksiyonunu çağıracak. -->
+    <!-- API key'i üstteki JS kodunda tanımlandığı için bu etiket dinamik olarak eklenecek. -->
+
+</body>
+</html>
